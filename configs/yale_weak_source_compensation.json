@@ -1,0 +1,13 @@
+{
+  "device": "cpu",
+  "sh_scale": 1.0,
+  "source_estimate_evs": [-0.5, 0.0, 0.5],
+  "direction_threshold": 0.05,
+  "trigger": "All three cached estimates must have one identical definite side, and it must oppose the target-light direction.",
+  "maximum_dimming_ev": 0.25,
+  "transition_width_px": 32,
+  "weight": "At pixel x+0.5, t=clip(0.5 + (width/2 - (x+0.5))/32, 0, 1) for an estimated left light. Use w=t*t*(3-2*t); mirror w for an estimated right light.",
+  "encoding": "Decode sRGB grayscale, multiply linear gray by 2^(-0.25*w), encode sRGB and round to nearest 8-bit. Bypass for a nontriggered case.",
+  "numeric_expansion_gate": "All A direction successes retained and median paired delta E over the six side-to-opposite cases < 0.",
+  "visual_expansion_gate": "No obvious new centerline band. Check gains across people and inspect whether bright-cheek error worsens."
+}

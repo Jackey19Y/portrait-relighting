@@ -1,0 +1,41 @@
+"""Preserve target light and composite the final portrait."""
+
+import argparse
+from pathlib import Path
+
+import numpy as np
+import yaml
+
+from src.contracts import load_stage1, read_image
+from src.postprocess import composite, preserve_lighting, restore_detail
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("cache", type=Path)
+    parser.add_argument("--config", type=Path, default=Path("configs/default_3070.yaml"))
+    parser.add_argument(
+        "--background-output", choices=("target", "generated"), default="target",
+        help="In FBC mode, composite the target plate or keep the diffusion background",
+    )
+    args = parser.parse_args()
+    config = yaml.safe_load(args.config.read_text(encoding="utf-8"))
+    _, foreground, normal, background, meta = load_stage1(args.cache)
+    raw = read_image(args.cache, "raw_relit.png", "RGB")
+    probe = read_image(args.cache, "probe_sphere.png", "RGBA")
+    restored = restore_detail(raw, foreground, normal, config["detail_alpha"])
+    strength = config.get("lighting_preservation", 0.85)
+    if strength:
+        visibility = np.asarray(read_image(args.cache, "shadow_vis.png", "L")) / 255
+        restored = preserve_lighting(
+            restored, foreground, normal, visibility,
+            np.asarray(meta["sh_coeffs"], dtype=float), strength,
+        )
+    final_background = background if args.background_output == "target" else None
+    clean = composite(restored, foreground, final_background)
+    clean.save(args.cache / "relit_clean.png")
+    composite(clean, foreground, None, probe).save(args.cache / "final_out.png")
+
+
+if __name__ == "__main__":
+    main()
