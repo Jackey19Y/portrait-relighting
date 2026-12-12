@@ -140,12 +140,15 @@ def build_app(config, device, normal_backend, local_files_only, preview, fc_only
             portrait = gr.Image(label="输入肖像", format="png", type="filepath", sources=["upload"])
             result = gr.Image(label="重光照结果", interactive=False, format="png")
             ball = gr.Image(value=ball_preview(MODES[0],-60,25), label="目标白球", interactive=False, format="png", width=150)
-        mode = gr.Radio(MODES, value=MODES[0], label="目标光照")
+        bundled = Path(config).name == "bundled.yaml"
+        if bundled:
+            gr.Markdown("离线曲面换光 · PP-HumanSeg + Depth Anything V2 · 建议使用清晰的单人正面照")
+        mode = gr.Radio([CURVE] if bundled else MODES, value=CURVE if bundled else MODES[0], label="目标光照")
         with gr.Row() as angles:
             azimuth = gr.Slider(-180, 180, value=-60, label="方位角", step=1)
             elevation = gr.Slider(-80, 80, value=25, label="俯仰角", step=1)
-        strength = gr.Slider(0,1,value=1,step=.05,label="曲面换光强度（0 原图 · 1 完整效果）",visible=False)
-        native = gr.Checkbox(label="原分辨率保留纹理（按工作画幅居中裁剪）",value=True,visible=False)
+        strength = gr.Slider(0,1,value=1,step=.05,label="曲面换光强度（0 原图 · 1 完整效果）",visible=bundled)
+        native = gr.Checkbox(label="原分辨率保留纹理（按工作画幅居中裁剪）",value=True,visible=bundled)
         with gr.Group(visible=False) as backdrop:
             background = gr.Image(label="目标背景", type="filepath", sources=["upload"])
             bg_output = gr.Radio(

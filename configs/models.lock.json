@@ -1,0 +1,70 @@
+[
+  {
+    "repo": "SG161222/Realistic_Vision_V5.1_noVAE",
+    "revision": "1e9f017a7b1eaefb63a1900ea6c5953d2739fd21",
+    "profiles": [
+      "fc",
+      "fbc"
+    ],
+    "files": {
+      "text_encoder/config.json": "f4b1867cbf991587483d691aed58c41b25c28df75ae5b7f391ceae51269dfe68",
+      "text_encoder/model.safetensors": "c1ef1f8a6d40562315dbb7a5224876f07fc7a8b46cc0a383c4f5b1227ddfeb58",
+      "tokenizer/merges.txt": "9fd691f7c8039210e0fced15865466c65820d09b63988b0174bfe25de299051a",
+      "tokenizer/special_tokens_map.json": "c4864a9376a8401918425bed71fc14fc0e81f9b59ec45c1cf96cccb2df508eac",
+      "tokenizer/tokenizer_config.json": "19d7b034cb0cc3ce9766c2231373ab8aa8991fc72e2c8f76558bfaae3de0d563",
+      "tokenizer/vocab.json": "e089ad92ba36837a0d31433e555c8f45fe601ab5c221d4f607ded32d9f7a4349",
+      "unet/config.json": "f0567294c259d420cb4505c4c0ee37ee304342e4581ac2c87362b2e87965bbeb",
+      "unet/diffusion_pytorch_model.safetensors": "4e0868e8fcae7d4ea8f8cdd3051704b3b47d741dc8e8629552d1a07f6efb8e32"
+    }
+  },
+  {
+    "repo": "briaai/RMBG-1.4",
+    "revision": "da1d078376e6691105a5530a374a010627fc60b5",
+    "profiles": [
+      "matte",
+      "fc",
+      "fbc"
+    ],
+    "files": {
+      "MyConfig.py": "6ed4bf30d736b4fac18ca044e719a8cfc76bee7e71f022aa6f9e8853aa580d0b",
+      "briarmbg.py": "1dbefbca5c1a3ec1afde2a2164b05274e7f62c861fa62e62a84525ff603a955d",
+      "config.json": "d774e7d35151efb2479a83f132a57048334adf722e6e354309e30c56e3b35fbe",
+      "model.safetensors": "46ef7fe46f2ae284d8f1aaa24bfa5fca5ef25a34e2c7caa890a0029eb100e87f"
+    }
+  },
+  {
+    "repo": "lllyasviel/control_v11p_sd15_normalbae",
+    "revision": "cb7296e6587a219068e9d65864e38729cd862aa8",
+    "profiles": [
+      "fc",
+      "fbc"
+    ],
+    "files": {
+      "config.json": "8cf73c502d8d140dea82816c7bfb75c3ac588f785350231c895b83edfd4a9642",
+      "diffusion_pytorch_model.safetensors": "e6c3772b35e5cb1869beca97a6ade6e8e5283310462297b10d129e25351983d7"
+    }
+  },
+  {
+    "repo": "lllyasviel/ic-light",
+    "revision": "9cad1878695f546a7fb9eaca14e2a89131ba5ffe",
+    "profiles": [
+      "fc",
+      "fbc"
+    ],
+    "files": {
+      "iclight_sd15_fc.safetensors": "a033fbaaa2f3f7859fa6a4477ee63ebbf9c116bf3569d5811856d2807f3468cd"
+    }
+  },
+  {
+    "repo": "stabilityai/sd-vae-ft-mse",
+    "revision": "31f26fdeee1355a5c34592e401dd41e45d25a493",
+    "profiles": [
+      "fc",
+      "fbc"
+    ],
+    "files": {
+      "config.json": "92d3dfb746fca211a2c9e019e285f8597412211728dce3c5bcf4eda0f2d62e7e",
+      "diffusion_pytorch_model.safetensors": "a1d993488569e928462932c8c38a0760b874d166399b14414135bd9c42df5815"
+    }
+  }
+]

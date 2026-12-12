@@ -9,6 +9,15 @@ from transformers import AutoImageProcessor, AutoModelForDepthEstimation, AutoMo
 
 @torch.inference_mode()
 def matte(portrait, config, device, dtype, local):
+    if config["matte_model"].endswith(".onnx"):
+        import cv2
+        net = cv2.dnn.readNetFromONNX(config["matte_model"])
+        blob = cv2.dnn.blobFromImage(np.asarray(portrait.convert("RGB")),
+                                    1/127.5, (192, 192), (127.5,)*3)
+        net.setInput(blob)
+        prob = net.forward()[0, 1]
+        alpha = cv2.resize(prob, portrait.size, interpolation=cv2.INTER_LINEAR)
+        return alpha * (np.asarray(portrait.getchannel("A")) / 255)
     model = AutoModelForImageSegmentation.from_pretrained(
         config["matte_model"], revision=config.get("matte_revision"),
         trust_remote_code=True, use_safetensors=True,

@@ -1,0 +1,25 @@
+width: 512
+height: 768
+steps: 25
+denoise_strength: 0.80
+control_scale: 0.55
+control_end_step: 0.60
+cfg_scale: 2.5
+detail_alpha: 0.55
+lighting_preservation: 0.85
+seed: 42
+
+shadow_steps: 24
+
+sd15_model: SG161222/Realistic_Vision_V5.1_noVAE
+vae_model: stabilityai/sd-vae-ft-mse
+iclight_model: lllyasviel/ic-light
+normal_model: lllyasviel/control_v11p_sd15_normalbae
+default_prompt: realistic portrait, natural skin texture, photographic lighting
+negative_prompt: distorted face, artifacts, oversaturated, blurry
+
+matte_model: models/human_segmentation_pphumanseg_2023mar.onnx
+matte_size: 512
+depth_normal_height: 0.22
+depth_model: models/depth
+dsine_repo: hugoycj/DSINE-hub:main

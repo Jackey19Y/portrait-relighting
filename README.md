@@ -12,29 +12,32 @@
 
 建议先用光照均匀的单人照片。画面左灯取 −45°，右灯取 +45°，仰角取 25°。强侧光、已截断的高光和大角度侧脸可能保留旧阴影。
 
-## 本地启动
+## 克隆后运行（CPU 离线版）
 
-使用 Python 3.10。在项目根目录运行，已有 dip 环境可跳过创建步骤。
+仓库直接包含 Depth Anything V2 Small、PP-HumanSeg、YuNet 和 SFace 四组真实权重，合计约 140 MB。普通 Git 克隆即可。Python 3.10 环境安装完成后，用自己的正面人像运行，无需再下载模型。
 
 ```bash
+git clone https://github.com/Jackey19Y/portrait-relighting.git
+cd portrait-relighting
 conda env create -f environment.yml
 conda activate dip
-python -m pip install -r requirements-demo.txt
-python app_gradio.py --preview --device cpu
+python -m pip install -r requirements-offline.txt
+python start.py
 ```
 
-打开 http://127.0.0.1:7860 ，先用默认方向光检查流程。预览使用模拟几何与扩散，不能代表真实模型效果。
+已有 dip 环境时跳过创建步骤。打开 http://127.0.0.1:7860 ，上传肖像，选择灯向并生成。该入口仅展示曲面方向光，默认保留原尺寸裁剪纹理。用 PP-HumanSeg 替代历史实验的 BRIA 分割，发丝和轮廓可能有差异。权重来源和校验见 [models](models/README.md)。命令行自检可运行 `python -m scripts.check_bundled /path/to/portrait.jpg`。
 
-### 真实曲面换光
+## 可选研究模型
 
-在 dip 内安装对应平台的 PyTorch 及依赖。把 [YuNet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet) 的实际 ONNX 文件放到 `weights/identity/face_detection_yunet_2023mar.onnx`。初次运行需取得 [RMBG](https://huggingface.co/briaai/RMBG-1.4) 和 [Depth Anything V2](https://huggingface.co/depth-anything/Depth-Anything-V2-Small-hf) 权重。
+遵守各模型的原始使用条款。[DPR](https://github.com/zhhoper/DPR) 限研究用途，[BRIA RMBG](https://huggingface.co/briaai/RMBG-1.4) 有非商业使用限制。扩散路径还使用 [IC-Light](https://huggingface.co/lllyasviel/ic-light)、[Realistic Vision](https://huggingface.co/SG161222/Realistic_Vision_V5.1_noVAE)、[VAE](https://huggingface.co/stabilityai/sd-vae-ft-mse) 和 [ControlNet](https://huggingface.co/lllyasviel/control_v11p_sd15_normalbae)。这些文件从上游按需下载，未放入 Git。以下命令接在离线版依赖安装之后。
 
 ```bash
-python -m pip install torch==2.3.1 -r requirements-geometry.txt
-OMP_NUM_THREADS=4 python app_gradio.py --device cpu --normal-backend depth --fc-only
+python -m pip install -r requirements-geometry.txt
+python -m scripts.prepare_models dpr fc
+python app_gradio.py --config configs/pinned.yaml --device cpu --normal-backend depth --local-files-only --fc-only
 ```
 
-选择「曲面方向光（实验）」并勾选「原分辨率保留纹理」。强度 0 返回原始裁剪，1 应用完整增益。已缓存全部所需模型时可加 `--local-files-only`。其他模式的依赖与命令见[详细指南](GUIDE.md)。
+首次执行下载命令需要网络、Git 和约 7 GB 磁盘空间。仅需 DPR 可单独指定 `dpr`，仅需原始抠图可指定 `matte`。FC 模式通过初始图引导背景。原生背景模型另需 `python -m scripts.prepare_models fbc`，启动时去掉 `--fc-only`。建议保持默认 Hugging Face 缓存设置，脚本使用项目内 weights/huggingface。可用 `python -m scripts.prepare_models dpr fc --offline` 检查本地文件。更多命令见[详细指南](GUIDE.md)。
 
 ## 六张高清肖像的配对消融
 
@@ -70,4 +73,4 @@ python -m scripts.run_native_ablation
 - `scripts/` 提供逐阶段推理、数据准备与消融入口。
 - [项目方案](PROJECT_PLAN.md) 与 [实验记录](EXPERIMENTS.md) 保留技术决策和失败案例。
 
-模型、第三方源码、课件、照片及生成缓存不随仓库分发。历史记录中的本地缓存链接需在复现后打开。使用数据和模型时请遵守各来源许可。
+未列入离线版的模型、外部实验仓库、课件、照片及生成缓存不随仓库分发。历史记录中的本地缓存链接需在复现后打开。使用数据和模型时请遵守各来源许可。

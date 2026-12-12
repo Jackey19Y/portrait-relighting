@@ -63,6 +63,9 @@ def refine(prior, foreground, normal, background, meta, config,
     dtype = torch.float16 if device.type == "cuda" else torch.float32
     model = config["sd15_model"]
     local = {"local_files_only": local_files_only}
+    revisions = config.get("revisions", {})
+    def revision(repo):
+        return revisions.get(repo, "main")
     options = {"torch_dtype": dtype, "use_safetensors": True, **local}
     steps = int(config["steps"])
     active_steps = int(steps * config["denoise_strength"])
@@ -72,11 +75,11 @@ def refine(prior, foreground, normal, background, meta, config,
         raise ValueError("Stage 2 requires dimensions divisible by 8")
 
     offset = hf_hub_download(
-        config["iclight_model"], f"iclight_sd15_{mode}.safetensors", **local
+        config["iclight_model"], f"iclight_sd15_{mode}.safetensors", revision=revision(config["iclight_model"]), **local
     )
-    tokenizer = CLIPTokenizer.from_pretrained(model, subfolder="tokenizer", **local)
+    tokenizer = CLIPTokenizer.from_pretrained(model, revision=revision(model), subfolder="tokenizer", **local)
     encoder = CLIPTextModel.from_pretrained(
-        model, subfolder="text_encoder", **options
+        model, revision=revision(model), subfolder="text_encoder", **options
     ).to(device).eval()
     tokens = tokenizer(
         [config["negative_prompt"], positive_prompt(meta, config)],
@@ -86,7 +89,7 @@ def refine(prior, foreground, normal, background, meta, config,
     context = encoder(tokens.input_ids.to(device)).last_hidden_state
     del encoder
 
-    vae = AutoencoderKL.from_pretrained(config["vae_model"], **options).to(device).eval()
+    vae = AutoencoderKL.from_pretrained(config["vae_model"], revision=revision(config["vae_model"]), **options).to(device).eval()
     vae.set_attn_processor(AttnProcessor2_0())
     vae.enable_tiling()
 
@@ -112,7 +115,7 @@ def refine(prior, foreground, normal, background, meta, config,
     if device.type == "cuda":
         torch.cuda.empty_cache()
 
-    unet = UNet2DConditionModel.from_pretrained(model, subfolder="unet", **options).eval()
+    unet = UNet2DConditionModel.from_pretrained(model, revision=revision(model), subfolder="unet", **options).eval()
     inject_offset(unet, offset, 8 if mode == "fc" else 12)
     unet.set_attn_processor(AttnProcessor2_0())
     unet.to(device)
@@ -121,7 +124,7 @@ def refine(prior, foreground, normal, background, meta, config,
     if config["control_scale"] > 0 and config["control_end_step"] > 0:
         variant = {"variant": "fp16"} if device.type == "cuda" else {}
         controlnet = ControlNetModel.from_pretrained(
-            config["normal_model"], **variant, **options
+            config["normal_model"], revision=revision(config["normal_model"]), **variant, **options
         ).eval()
         controlnet.set_attn_processor(AttnProcessor2_0())
         controlnet.to(device)
