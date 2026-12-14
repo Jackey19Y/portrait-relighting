@@ -9,7 +9,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageOps
 
 from src.contracts import read_image
-from src.evaluation import psnr, shadow_correlation, ssim
+from src.evaluation import lpips_distance, psnr, sh_lighting_error, shadow_correlation, ssim
 
 
 def comparison(rows, output):
@@ -54,22 +54,28 @@ def main():
         raw = read_image(directory, "raw_relit.png", "RGB")
         target = args.shadow_target or directory
         prior = read_image(target, "prior_lit.png", "RGB")
+        normal = np.load(target / "normal_cam.npy", allow_pickle=False)
         visibility = np.asarray(read_image(target, "shadow_vis.png", "L")) / 255
         alpha = np.asarray(read_image(target, "fg_rgba.png", "RGBA").getchannel("A")) / 255
         # Use the probe-free output so the overlay cannot inflate the correlation.
         shaded_path = directory / "relit_clean.png"
         shaded = read_image(directory, shaded_path.name, "RGB") if shaded_path.exists() else raw
         correlation, count = shadow_correlation(shaded, prior, alpha, visibility)
+        sh_l2_err, sh_dir_cosine = sh_lighting_error(shaded, normal, alpha, meta["sh_coeffs"])
         row = {
             "sample": str(directory), "lighting": meta.get("lighting"),
             "mode": meta["mode"], "geometry": meta.get("geometry"),
             "backend": stats["backend"],
             "conditioning": stats.get("conditioning", meta["mode"] if stats["backend"] == "iclight" else None),
             "seconds": stats["seconds"],
+            "load_seconds": stats.get("load_seconds"),
+            "infer_seconds": stats.get("infer_seconds"),
             "peak_cuda_bytes": stats.get("peak_cuda_bytes"),
+            "peak_cuda_mb": stats.get("peak_cuda_mb"),
             "shadow_corr": correlation, "shadow_pixels": count,
+            "sh_l2_err": sh_l2_err, "sh_dir_cosine": sh_dir_cosine,
             "shadow_input": shaded_path.name if shaded_path.exists() else "raw_relit.png",
-            "shadow_target": str(target), "psnr_db": None, "ssim": None, "exact_match": None,
+            "shadow_target": str(target), "psnr_db": None, "ssim": None, "lpips": None, "exact_match": None,
         }
         if identity is not None:
             foreground = read_image(directory, "fg_rgba.png", "RGBA")
@@ -77,7 +83,10 @@ def main():
         if args.reference_name:
             reference = read_image(directory, args.reference_name, "RGB")
             score = psnr(shaded, reference)
-            row.update(psnr_db=score, exact_match=score is None, ssim=ssim(shaded, reference))
+            row.update(
+                psnr_db=score, exact_match=score is None,
+                ssim=ssim(shaded, reference), lpips=lpips_distance(shaded, reference),
+            )
         samples.append(row)
         previews.append((directory.name, directory))
     summary = json.dumps(samples, indent=2, ensure_ascii=False)

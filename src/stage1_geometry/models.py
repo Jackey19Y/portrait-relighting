@@ -1,5 +1,7 @@
 """Sequential portrait geometry inference with CPU cache outputs."""
 
+import gc
+
 import numpy as np
 from PIL import Image
 import torch
@@ -31,6 +33,7 @@ def matte(portrait, config, device, dtype, local):
     alpha = F.interpolate(
         prediction, size=portrait.size[::-1], mode="bilinear", align_corners=False,
     )[0, 0].clamp(0, 1).cpu().numpy()
+    del model
     return alpha * (np.asarray(portrait.getchannel("A")) / 255)
 
 
@@ -43,7 +46,9 @@ def relative_depth(rgb, config, device, dtype, local):
     ).to(device).eval()
     pixels = processor(images=rgb, return_tensors="pt").pixel_values.to(device, dtype)
     depth = model(pixel_values=pixels).predicted_depth[:, None].float()
-    return F.interpolate(depth, size=rgb.size[::-1], mode="bicubic", align_corners=False)[0, 0].cpu().numpy()
+    result = F.interpolate(depth, size=rgb.size[::-1], mode="bicubic", align_corners=False)[0, 0].cpu().numpy()
+    del model
+    return result
 
 
 @torch.inference_mode()
@@ -52,6 +57,7 @@ def dsine_normals(rgb, config, source, checkpoint):
     options = {"source": "local"} if source is not None else {"trust_repo": True}
     predictor = torch.hub.load(repo, "DSINE", local_file_path=checkpoint, **options)
     normal = predictor.infer_pil(rgb)[0].float().permute(1, 2, 0).cpu().numpy()
+    del predictor
     # DSINE uses image-down for Y; the lighting renderer uses image-up.
     normal[..., 1] *= -1
     return normal
@@ -78,14 +84,17 @@ def estimate(portrait, config, *, device, normal_backend, local_files_only=False
     alpha = matte(portrait, config, device, dtype, local_files_only)
     foreground = rgb.copy()
     foreground.putalpha(Image.fromarray(np.rint(alpha * 255).astype("uint8")))
+    gc.collect()
     if device.type == "cuda":
         torch.cuda.empty_cache()
     raw_depth = relative_depth(rgb, config, device, dtype, local_files_only)
     depth = normalize_depth(raw_depth, alpha >= 0.1)
+    gc.collect()
     if device.type == "cuda":
         torch.cuda.empty_cache()
     if normal_backend == "dsine":
         normal = dsine_normals(rgb, config, dsine_source, dsine_checkpoint)
+        gc.collect()
         torch.cuda.empty_cache()
     else:
         # Differentiate before applying the foreground mask to avoid its artificial depth edge.

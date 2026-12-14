@@ -28,7 +28,8 @@ def box_mean(values, radius=5):
             - integral[size:, :-size] + integral[:-size, :-size]) / size**2
 
 
-def preserve_lighting(relit, foreground, normal, visibility, coefficients, strength):
+def preserve_lighting(relit, foreground, normal, visibility, coefficients, strength,
+                      *, apply_visibility=True, max_log_gain=1.1):
     """Apply the target diffuse contrast to foreground luminance after denoising."""
     if strength == 0:
         return relit
@@ -40,13 +41,14 @@ def preserve_lighting(relit, foreground, normal, visibility, coefficients, stren
         return relit
 
     diffuse = (irradiance(normal.astype(float), coefficients) @ weights) / ambient
-    # Keep a soft fill floor while only attenuating the direct component in shadows.
-    direct = np.maximum(diffuse - 0.35, 0) * visibility
+    # Keep a soft fill floor; optionally skip re-multiplying cast-shadow visibility to avoid dark blotches.
+    vis_term = visibility if apply_visibility else 1.0
+    direct = np.maximum(diffuse - 0.35, 0) * vis_term
     log_light = np.log(0.35 + direct)
     radius = max(1, round(min(relit.size) / 100))
     smoothed = box_mean(log_light * alpha, radius) / np.maximum(box_mean(alpha, radius), 1e-6)
     neutral = (smoothed * alpha).sum() / coverage
-    log_gain = alpha * strength * np.clip(smoothed - neutral, -1.1, 1.1)
+    log_gain = alpha * strength * np.clip(smoothed - neutral, -max_log_gain, max_log_gain)
 
     linear = (np.asarray(relit.convert("RGB"), dtype=float) / 255) ** 2.2
     gain = np.exp(log_gain)

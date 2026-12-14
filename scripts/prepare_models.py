@@ -44,6 +44,7 @@ def main():
     if 'fbc' in args.profiles:
         hf_hub_download('lllyasviel/ic-light','iclight_sd15_fbc.safetensors',
                         revision='9cad1878695f546a7fb9eaca14e2a89131ba5ffe',local_files_only=args.offline)
+        print('lllyasviel/ic-light (fbc) OK')
 
 
 if __name__=='__main__':

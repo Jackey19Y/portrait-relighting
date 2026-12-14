@@ -16,12 +16,13 @@ from src.stage1_physics import (
     directional_light, dominant_direction, irradiance, probe_sphere,
     project_environment, sh_basis, shadow_visibility,
 )
+from src.stage1_physics.neutralize import neutralize_source_lighting
 
 
 def generate(
     portrait, directory, config, *, azimuth=None, elevation=25, background=None,
     prompt="", environment=None, coefficients=None, geometry_dir=None, estimator=None, normal_backend=None,
-    hdr_background=False,
+    hdr_background=False, neutralize_source=None,
 ):
     directory.mkdir(parents=True, exist_ok=True)
     size = (config["width"], config["height"])
@@ -68,7 +69,11 @@ def generate(
     light = irradiance(normal, coefficients)
     ambient = np.minimum(light, np.maximum(coefficients[0] * (0.28209479 * np.pi), 0))
     shaded = ambient + visibility[..., None] * (light - ambient)
-    source_linear = rgb ** 2.2
+    use_neutralize = bool(config.get("neutralize_source", False)) if neutralize_source is None else bool(neutralize_source)
+    if use_neutralize and lighting in {"direction", "hdr", "sh"}:
+        source_linear, _ = neutralize_source_lighting(foreground, direction)
+    else:
+        source_linear = rgb ** 2.2
     gain = 0.3 + shaded
     peak_gain = np.maximum(gain.max(axis=-1, keepdims=True) - 1, 0)
     shoulder = 1 + peak_gain * source_linear.max(axis=-1, keepdims=True)
@@ -88,6 +93,7 @@ def generate(
         "mock": geometry_dir is None and estimator is None,
         "geometry": geometry, "lighting": lighting, "sh_coeffs": coefficients.tolist(),
         "light_dir": direction.tolist(), "prompt": prompt,
+        "neutralize_source": use_neutralize,
     }
     (directory / "meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
 
@@ -115,6 +121,10 @@ def main():
     parser.add_argument("--hdr-background", action="store_true",
                         help="Use a tone-mapped view of the HDR environment as FBC background")
     lighting.add_argument("--sh-json", type=Path, help="9×3 SH coefficient array")
+    parser.add_argument(
+        "--neutralize-source", action="store_true",
+        help="Adaptively balance strong lateral source lighting before building prior_lit.png",
+    )
     args = parser.parse_args()
     config = yaml.safe_load(args.config.read_text(encoding="utf-8"))
     if args.hdr_background and (args.hdr is None or args.background):
@@ -152,7 +162,8 @@ def main():
                  elevation=args.elevation, background=background, prompt=args.prompt,
                  environment=environment, coefficients=coefficients, geometry_dir=args.geometry_dir,
                  estimator=estimator, normal_backend=args.normal_backend if estimator else None,
-                 hdr_background=args.hdr_background)
+                 hdr_background=args.hdr_background,
+                 neutralize_source=True if args.neutralize_source else None)
 
 
 if __name__ == "__main__":

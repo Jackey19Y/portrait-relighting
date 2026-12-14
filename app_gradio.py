@@ -13,6 +13,7 @@ CACHE = ROOT / "cache" / "demo"
 DPR_MODES = ("DPR 方向光", "DPR 方向光（−0.75 EV）")
 CURVE = "曲面方向光（实验）"
 MODES = ("方向光", "背景图", "HDR 环境图", "球谐光照", *DPR_MODES, CURVE)
+_DPR_CACHE = {}
 
 
 def dpr_result(portrait, mode, azimuth, elevation, device):
@@ -27,7 +28,9 @@ def dpr_result(portrait, mode, azimuth, elevation, device):
     folder = Path(tempfile.mkdtemp(prefix="dpr-", dir=CACHE))
     if device == "auto":
         device = "cuda" if torch.cuda.is_available() else "cpu"
-    model = ExperimentalDPR(ROOT / "cache/upstream/DPR", torch.device(device))
+    if device not in _DPR_CACHE:
+        _DPR_CACHE[device] = ExperimentalDPR(ROOT / "cache/upstream/DPR", torch.device(device))
+    model = _DPR_CACHE[device]
     light = coefficients(azimuth, elevation)
     with Image.open(portrait) as image:
         original, _ = model.relight(ImageOps.exif_transpose(image).convert("RGB"), light, 1.0)
@@ -50,7 +53,8 @@ def run_stage(module, *arguments):
 
 
 def relight(portrait, mode, background, environment, coefficients, azimuth, elevation,
-            background_output, config, device, normal_backend, local_files_only, preview, fc_only=False, dsine_args=(), amount=1., hdr_sync=False):
+            background_output, config, device, normal_backend, local_files_only, preview, fc_only=False, dsine_args=(), amount=1., hdr_sync=False,
+            neutralize_source=False, no_double_shadow=False):
     if not portrait:
         raise gr.Error("请上传肖像图片。")
     if mode in DPR_MODES:
@@ -81,8 +85,9 @@ def relight(portrait, mode, background, environment, coefficients, azimuth, elev
     common = ["--config", config]
     geometry = [] if preview else ["--estimate-geometry", "--normal-backend", normal_backend]
     offline = ["--local-files-only"] if local_files_only else []
+    neutralize_flag = ["--neutralize-source"] if neutralize_source else []
     run_stage("scripts.run_stage1", portrait, folder, *common, *condition, *geometry,
-              *offline, *dsine_args, "--device", device)
+              *offline, *neutralize_flag, *dsine_args, "--device", device)
     if mode == CURVE:
         import yaml
         from src.curve_light import render_curve
@@ -97,7 +102,8 @@ def relight(portrait, mode, background, environment, coefficients, azimuth, elev
               "--backend", "mock" if preview else "iclight",
               "--conditioning", "fc" if fc_only else "auto")
     output = "target" if preview or background_output == "保留目标背景" else "generated"
-    run_stage("scripts.run_postprocess", folder, *common, "--background-output", output)
+    double_shadow_flag = ["--no-double-shadow"] if no_double_shadow else []
+    run_stage("scripts.run_postprocess", folder, *common, "--background-output", output, *double_shadow_flag)
     return [str(folder / name) for name in (
         "final_out.png", "prior_lit.png", "normal_vis.png", "shadow_vis.png", "probe_sphere.glb",
     )]
@@ -157,6 +163,9 @@ def build_app(config, device, normal_backend, local_files_only, preview, fc_only
         hdr = gr.File(label="HDR 环境图", file_types=[".hdr", ".exr", ".npy"], visible=False)
         sync = gr.Checkbox(label="同步使用 HDR 环境作为背景", value=False, visible=False)
         sh = gr.File(label="9×3 球谐系数 JSON", file_types=[".json"], visible=False)
+        with gr.Row(visible=not bundled):
+            neutralize_box = gr.Checkbox(label="削弱原图强侧光（强侧光输入推荐）", value=False)
+            no_double_shadow_box = gr.Checkbox(label="避免双重阴影压暗（扩散模式推荐）", value=False)
         run = gr.Button("生成重光照", variant="primary")
         advice = gr.Markdown()
         compare = gr.HTML()
@@ -173,14 +182,18 @@ def build_app(config, device, normal_backend, local_files_only, preview, fc_only
             probe = gr.File(label="下载 3D 白球探针", interactive=False)
 
         def show_fields(selected):
+            is_pipeline = selected not in (*DPR_MODES, CURVE)
             return [gr.update(visible=selected in (MODES[0], CURVE, *DPR_MODES)),
                     *[gr.update(visible=selected == value) for value in MODES[1:4]],
                     *[gr.update(visible=selected not in DPR_MODES) for _ in range(3)],
-                    gr.update(visible=selected==CURVE),gr.update(visible=selected==MODES[2]),gr.update(visible=selected==CURVE)]
+                    gr.update(visible=selected==CURVE),gr.update(visible=selected==MODES[2]),gr.update(visible=selected==CURVE),
+                    gr.update(visible=(not bundled) and is_pipeline),
+                    gr.update(visible=(not bundled) and is_pipeline)]
 
-        def submit(image, selected, bg, env, sh_file, az, el, output, amount, sync_bg, use_native):
+        def submit(image, selected, bg, env, sh_file, az, el, output, amount, sync_bg, use_native, neutralize_src, no_double_sh):
             files = relight(image, selected, bg, env, sh_file, az, el, output,
-                            config, device, normal_backend, local_files_only, preview, fc_only, dsine_args, amount, sync_bg)
+                            config, device, normal_backend, local_files_only, preview, fc_only, dsine_args,
+                            amount, sync_bg, neutralize_src, no_double_sh)
             folder = Path(files[0]).parent
             note = (folder/'advice.txt').read_text() if selected==CURVE else ''
             if selected==CURVE and (abs(az)!=45 or el!=25):
@@ -192,11 +205,11 @@ def build_app(config, device, normal_backend, local_files_only, preview, fc_only
             return [str(clean), *files[1:], str(folder/'probe_sphere.png'), note,
                     comparison_html(image,clean),50]
 
-        mode.change(show_fields, mode, [angles, backdrop, hdr, sh, prior, normal, shadow, strength, sync, native], queue=False, api_name=False)
+        mode.change(show_fields, mode, [angles, backdrop, hdr, sh, prior, normal, shadow, strength, sync, native, neutralize_box, no_double_shadow_box], queue=False, api_name=False)
         for control in (mode,azimuth,elevation):
             control.change(ball_preview,[mode,azimuth,elevation],ball,queue=False,
                            trigger_mode="always_last",api_name=False)
-        run.click(submit, [portrait, mode, background, hdr, sh, azimuth, elevation, bg_output, strength, sync, native],
+        run.click(submit, [portrait, mode, background, hdr, sh, azimuth, elevation, bg_output, strength, sync, native, neutralize_box, no_double_shadow_box],
                   [result, prior, normal, shadow, probe, ball, advice, compare, position], api_name="relight",
                   concurrency_limit=1)
     return app
@@ -215,7 +228,18 @@ def main():
     parser.add_argument("--port", type=int, default=7860)
     args = parser.parse_args()
     CACHE.mkdir(parents=True, exist_ok=True)
-    normal_backend = args.normal_backend or ("dsine" if args.device == "cuda" else "depth")
+    if args.normal_backend is not None:
+        normal_backend = args.normal_backend
+    elif args.config.name == "bundled.yaml" or args.device == "cpu":
+        normal_backend = "depth"
+    elif args.device == "cuda":
+        normal_backend = "dsine"
+    else:
+        try:
+            import torch
+            normal_backend = "dsine" if torch.cuda.is_available() else "depth"
+        except ImportError:
+            normal_backend = "depth"
     dsine_args = []
     for flag, path in (("--dsine-source", args.dsine_source), ("--dsine-checkpoint", args.dsine_checkpoint)):
         if path is not None:

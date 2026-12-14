@@ -1,5 +1,7 @@
 """SD 1.5 SDEdit with IC-Light offsets and optional NormalBAE residuals."""
 
+from time import perf_counter
+
 import numpy as np
 from PIL import Image
 import torch
@@ -9,7 +11,7 @@ from huggingface_hub import hf_hub_download
 from safetensors import safe_open
 from transformers import CLIPTextModel, CLIPTokenizer
 
-from . import control_weight
+from . import control_weight, normal_to_normalbae_rgb
 
 
 @torch.no_grad()
@@ -58,7 +60,7 @@ def positive_prompt(meta, config):
 
 @torch.inference_mode()
 def refine(prior, foreground, normal, background, meta, config,
-           *, device, local_files_only=False, conditioning=None):
+           *, device, local_files_only=False, conditioning=None, timings=None):
     mode = conditioning or meta["mode"]
     dtype = torch.float16 if device.type == "cuda" else torch.float32
     model = config["sd15_model"]
@@ -66,6 +68,11 @@ def refine(prior, foreground, normal, background, meta, config,
     revisions = config.get("revisions", {})
     def revision(repo):
         return revisions.get(repo, "main")
+    def sync():
+        if device.type == "cuda":
+            torch.cuda.synchronize(device)
+    load_seconds = 0.0
+    infer_seconds = 0.0
     options = {"torch_dtype": dtype, "use_safetensors": True, **local}
     steps = int(config["steps"])
     active_steps = int(steps * config["denoise_strength"])
@@ -74,6 +81,7 @@ def refine(prior, foreground, normal, background, meta, config,
     if any(dimension % 8 for dimension in prior.size):
         raise ValueError("Stage 2 requires dimensions divisible by 8")
 
+    t0 = perf_counter()
     offset = hf_hub_download(
         config["iclight_model"], f"iclight_sd15_{mode}.safetensors", revision=revision(config["iclight_model"]), **local
     )
@@ -81,6 +89,10 @@ def refine(prior, foreground, normal, background, meta, config,
     encoder = CLIPTextModel.from_pretrained(
         model, revision=revision(model), subfolder="text_encoder", **options
     ).to(device).eval()
+    sync()
+    load_seconds += perf_counter() - t0
+
+    t0 = perf_counter()
     tokens = tokenizer(
         [config["negative_prompt"], positive_prompt(meta, config)],
         max_length=tokenizer.model_max_length, padding="max_length",
@@ -88,16 +100,25 @@ def refine(prior, foreground, normal, background, meta, config,
     )
     context = encoder(tokens.input_ids.to(device)).last_hidden_state
     del encoder
+    if device.type == "cuda":
+        torch.cuda.empty_cache()
+    sync()
+    infer_seconds += perf_counter() - t0
 
+    t0 = perf_counter()
     vae = AutoencoderKL.from_pretrained(config["vae_model"], revision=revision(config["vae_model"]), **options).to(device).eval()
     vae.set_attn_processor(AttnProcessor2_0())
     vae.enable_tiling()
+    vae.enable_slicing()
+    sync()
+    load_seconds += perf_counter() - t0
 
     def encode(image):
         pixels = np.array(image.convert("RGB"), dtype=np.float32) / 127.5 - 1
         tensor = torch.from_numpy(pixels).permute(2, 0, 1)[None].to(device, dtype)
         return vae.encode(tensor).latent_dist.mode() * vae.config.scaling_factor
 
+    t0 = perf_counter()
     neutral = Image.new("RGB", foreground.size, (127, 127, 127))
     neutral.paste(foreground, mask=foreground.getchannel("A"))
     conditions = [encode(neutral)]
@@ -114,7 +135,10 @@ def refine(prior, foreground, normal, background, meta, config,
     vae.to("cpu")
     if device.type == "cuda":
         torch.cuda.empty_cache()
+    sync()
+    infer_seconds += perf_counter() - t0
 
+    t0 = perf_counter()
     unet = UNet2DConditionModel.from_pretrained(model, revision=revision(model), subfolder="unet", **options).eval()
     inject_offset(unet, offset, 8 if mode == "fc" else 12)
     unet.set_attn_processor(AttnProcessor2_0())
@@ -122,15 +146,17 @@ def refine(prior, foreground, normal, background, meta, config,
 
     controlnet = None
     if config["control_scale"] > 0 and config["control_end_step"] > 0:
-        variant = {"variant": "fp16"} if device.type == "cuda" else {}
         controlnet = ControlNetModel.from_pretrained(
-            config["normal_model"], revision=revision(config["normal_model"]), **variant, **options
+            config["normal_model"], revision=revision(config["normal_model"]), **options
         ).eval()
         controlnet.set_attn_processor(AttnProcessor2_0())
         controlnet.to(device)
-        normal_rgb = torch.from_numpy(normal.astype(np.float32)).permute(2, 0, 1)[None]
-        normal_rgb = ((normal_rgb + 1) / 2).clamp(0, 1).to(device, dtype).expand(2, -1, -1, -1)
+        normal_rgb = torch.from_numpy(normal_to_normalbae_rgb(normal)).permute(2, 0, 1)[None]
+        normal_rgb = normal_rgb.to(device, dtype).expand(2, -1, -1, -1)
+    sync()
+    load_seconds += perf_counter() - t0
 
+    t0 = perf_counter()
     scheduler = DPMSolverMultistepScheduler(
         beta_start=0.00085, beta_end=0.012, beta_schedule="scaled_linear",
         algorithm_type="dpmsolver++", use_karras_sigmas=True,
@@ -159,6 +185,8 @@ def refine(prior, foreground, normal, background, meta, config,
         elif controlnet is not None:
             del controlnet
             controlnet = None
+            if device.type == "cuda":
+                torch.cuda.empty_cache()
         prediction = unet(
             torch.cat((sample, condition), dim=1), timestep,
             encoder_hidden_states=context, **residuals,
@@ -175,4 +203,10 @@ def refine(prior, foreground, normal, background, meta, config,
         torch.cuda.empty_cache()
     decoded = vae.to(device).decode(latents / vae.config.scaling_factor).sample
     pixels = ((decoded[0].float().clamp(-1, 1) + 1) * 127.5).round().byte()
-    return Image.fromarray(pixels.permute(1, 2, 0).cpu().numpy())
+    result = Image.fromarray(pixels.permute(1, 2, 0).cpu().numpy())
+    sync()
+    infer_seconds += perf_counter() - t0
+    if timings is not None:
+        timings["load_seconds"] = load_seconds
+        timings["infer_seconds"] = infer_seconds
+    return result

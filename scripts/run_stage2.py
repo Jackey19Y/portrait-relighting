@@ -28,6 +28,7 @@ def main():
     conditioning = None
     prompt = None
     device_name = None
+    timings = {}
     if args.backend in {"mock", "physical"}:
         start = perf_counter()
         result = mock_refine(*inputs, config)
@@ -49,7 +50,7 @@ def main():
         device_name = str(device)
         prompt = positive_prompt(inputs[-1], config)
         result = refine(*inputs, config, device=device, local_files_only=args.local_files_only,
-                        conditioning=conditioning)
+                        conditioning=conditioning, timings=timings)
         if device.type == "cuda":
             torch.cuda.synchronize(device)
             peak = torch.cuda.max_memory_allocated(device)
@@ -57,7 +58,12 @@ def main():
     result.save(args.cache / "raw_relit.png")
     stats = {
         "backend": args.backend, "conditioning": conditioning,
-        "seconds": elapsed, "peak_cuda_bytes": peak, "device": device_name,
+        "seconds": elapsed,
+        "load_seconds": timings.get("load_seconds"),
+        "infer_seconds": timings.get("infer_seconds"),
+        "peak_cuda_bytes": peak,
+        "peak_cuda_mb": round(peak / 1024**2, 1) if peak is not None else None,
+        "device": device_name,
         "seed": config.get("seed"), "steps": config.get("steps"), "positive_prompt": prompt,
     }
     (args.cache / "runtime_stats.json").write_text(json.dumps(stats, indent=2), encoding="utf-8")
