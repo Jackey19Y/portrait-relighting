@@ -6,6 +6,9 @@ control_scale: 0.55
 control_end_step: 0.60
 cfg_scale: 2.5
 detail_alpha: 0.55
+ratio_shading_transfer: true
+ratio_sigma_frac: 0.025
+ratio_chroma_strength: 0.45
 lighting_preservation: 0.45
 preserve_lighting_visibility: false
 preserve_lighting_max_log_gain: 0.75

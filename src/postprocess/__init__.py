@@ -87,3 +87,54 @@ def restore_detail(relit, foreground, normal, strength):
     log_gain = np.clip(strength * alpha * suppression * (log_luminance - smooth), -0.4, 0.4)
     restored = np.clip(target * np.exp(log_gain[..., None]), 0, 1) ** (1/2.2)
     return Image.fromarray(np.rint(restored * 255).astype("uint8"))
+
+
+def _alpha_smooth(values, alpha, sigma):
+    try:
+        import cv2
+        num = cv2.GaussianBlur(values * alpha, (0, 0), sigma)
+        den = cv2.GaussianBlur(alpha, (0, 0), sigma)
+    except ImportError:
+        radius = max(1, round(sigma))
+        num = box_mean(box_mean(values * alpha, radius), radius)
+        den = box_mean(box_mean(alpha, radius), radius)
+    return num / np.maximum(den, 1e-5)
+
+
+def ratio_shading_transfer(
+    relit, foreground, *, sigma_frac=0.025, chroma_strength=0.45,
+    ratio_min=0.28, ratio_max=2.6, shoulder=0.65,
+):
+    """Transfer low-frequency luminance shading and global tint from diffusion onto the original portrait."""
+    src = (np.asarray(foreground.convert("RGB"), dtype=np.float32) / 255.0) ** 2.2
+    diff = (np.asarray(relit.convert("RGB"), dtype=np.float32) / 255.0) ** 2.2
+    alpha = np.asarray(foreground.getchannel("A"), dtype=np.float32) / 255.0
+    weights = np.array([0.2126, 0.7152, 0.0722], dtype=np.float32)
+
+    y_src = src @ weights
+    y_diff = diff @ weights
+    sigma = max(min(relit.size) * float(sigma_frac), 4.0)
+
+    low_y_src = _alpha_smooth(y_src, alpha, sigma)
+    low_y_diff = _alpha_smooth(y_diff, alpha, sigma)
+    ratio_y = np.clip((low_y_diff + 0.015) / (low_y_src + 0.015), ratio_min, ratio_max)
+
+    mask = alpha > 0.5
+    if mask.any() and chroma_strength > 0:
+        src_mean = src[mask].mean(axis=0)
+        diff_mean = diff[mask].mean(axis=0)
+        src_chrom = src_mean / max(float(src_mean @ weights), 1e-4)
+        diff_chrom = diff_mean / max(float(diff_mean @ weights), 1e-4)
+        tint = np.clip(diff_chrom / np.maximum(src_chrom, 1e-4), 0.7, 1.45)
+        tint = 1.0 + float(chroma_strength) * (tint - 1.0)
+    else:
+        tint = np.ones(3, dtype=np.float32)
+
+    gain = ratio_y[..., None] * tint[None, None, :]
+    headroom = src.max(axis=-1, keepdims=True)
+    gain = gain / (1.0 + np.maximum(gain - 1.0, 0.0) * headroom * float(shoulder))
+
+    out_lin = np.clip(src * gain, 0.0, 1.0)
+    blended = diff * (1.0 - alpha[..., None]) + out_lin * alpha[..., None]
+    out_rgb = np.rint(np.clip(blended, 0.0, 1.0) ** (1.0 / 2.2) * 255.0).astype("uint8")
+    return Image.fromarray(out_rgb)

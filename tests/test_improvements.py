@@ -18,7 +18,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from src.evaluation import lpips_distance, sh_lighting_error
-from src.postprocess import preserve_lighting
+from src.postprocess import preserve_lighting, ratio_shading_transfer
 from src.stage1_geometry import mock_geometry
 from src.stage1_physics import directional_light, irradiance, sh_basis
 from src.stage1_physics.neutralize import neutralize_source_lighting
@@ -104,6 +104,27 @@ class ImprovementTests(unittest.TestCase):
         linear, info = neutralize_source_lighting(portrait, directional_light(-45, 25))
         self.assertEqual(linear.shape, (96, 96, 3))
         self.assertFalse(info["applied"])
+
+    def test_ratio_shading_transfer_preserves_albedo_and_transfers_lighting(self):
+        # Foreground: blue shirt on bottom half, neutral skin on top half
+        fg_arr = np.zeros((64, 64, 4), dtype=np.uint8)
+        fg_arr[:32, :, :3] = (170, 140, 120)
+        fg_arr[32:, :, :3] = (90, 140, 210)  # distinctly blue
+        fg_arr[:, :, 3] = 255
+        fg = Image.fromarray(fg_arr, "RGBA")
+
+        # Diffusion output: washes shirt to white/gray and makes left half brighter than right half
+        diff_arr = np.full((64, 64, 3), 180, dtype=np.uint8)
+        diff_arr[:, 32:, :] = 70  # right half shadowed
+        diff = Image.fromarray(diff_arr, "RGB")
+
+        out = ratio_shading_transfer(diff, fg)
+        out_arr = np.asarray(out, dtype=np.float32)
+
+        # 1. Blue shirt albedo preserved (B channel stays well above R channel on bottom half)
+        self.assertGreater(out_arr[40:, :, 2].mean(), out_arr[40:, :, 0].mean() + 40.0)
+        # 2. Shading direction transferred (left half significantly brighter than right half)
+        self.assertGreater(out_arr[:, :24].mean(), out_arr[:, 40:].mean() + 25.0)
 
     def test_lpips_graceful_behavior(self):
         a = Image.new("RGB", (64, 64), (100, 100, 100))

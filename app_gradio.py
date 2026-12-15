@@ -54,7 +54,7 @@ def run_stage(module, *arguments):
 
 def relight(portrait, mode, background, environment, coefficients, azimuth, elevation,
             background_output, config, device, normal_backend, local_files_only, preview, fc_only=False, dsine_args=(), amount=1., hdr_sync=False,
-            neutralize_source=False, no_double_shadow=False):
+            neutralize_source=False, no_double_shadow=False, ratio_transfer=True):
     if not portrait:
         raise gr.Error("请上传肖像图片。")
     if mode in DPR_MODES:
@@ -103,7 +103,8 @@ def relight(portrait, mode, background, environment, coefficients, azimuth, elev
               "--conditioning", "fc" if fc_only else "auto")
     output = "target" if preview or background_output == "保留目标背景" else "generated"
     double_shadow_flag = ["--no-double-shadow"] if no_double_shadow else []
-    run_stage("scripts.run_postprocess", folder, *common, "--background-output", output, *double_shadow_flag)
+    ratio_flag = ["--ratio-shading-transfer"] if ratio_transfer else ["--no-ratio-shading-transfer"]
+    run_stage("scripts.run_postprocess", folder, *common, "--background-output", output, *double_shadow_flag, *ratio_flag)
     return [str(folder / name) for name in (
         "final_out.png", "prior_lit.png", "normal_vis.png", "shadow_vis.png", "probe_sphere.glb",
     )]
@@ -166,6 +167,7 @@ def build_app(config, device, normal_backend, local_files_only, preview, fc_only
         with gr.Row(visible=not bundled):
             neutralize_box = gr.Checkbox(label="削弱原图强侧光（强侧光输入推荐）", value=False)
             no_double_shadow_box = gr.Checkbox(label="避免双重阴影压暗（扩散模式推荐）", value=False)
+            ratio_transfer_box = gr.Checkbox(label="比值图光照迁移（还原原图细节与固有色）", value=True)
         run = gr.Button("生成重光照", variant="primary")
         advice = gr.Markdown()
         compare = gr.HTML()
@@ -188,12 +190,13 @@ def build_app(config, device, normal_backend, local_files_only, preview, fc_only
                     *[gr.update(visible=selected not in DPR_MODES) for _ in range(3)],
                     gr.update(visible=selected==CURVE),gr.update(visible=selected==MODES[2]),gr.update(visible=selected==CURVE),
                     gr.update(visible=(not bundled) and is_pipeline),
+                    gr.update(visible=(not bundled) and is_pipeline),
                     gr.update(visible=(not bundled) and is_pipeline)]
 
-        def submit(image, selected, bg, env, sh_file, az, el, output, amount, sync_bg, use_native, neutralize_src, no_double_sh):
+        def submit(image, selected, bg, env, sh_file, az, el, output, amount, sync_bg, use_native, neutralize_src, no_double_sh, use_ratio):
             files = relight(image, selected, bg, env, sh_file, az, el, output,
                             config, device, normal_backend, local_files_only, preview, fc_only, dsine_args,
-                            amount, sync_bg, neutralize_src, no_double_sh)
+                            amount, sync_bg, neutralize_src, no_double_sh, use_ratio)
             folder = Path(files[0]).parent
             note = (folder/'advice.txt').read_text() if selected==CURVE else ''
             if selected==CURVE and (abs(az)!=45 or el!=25):
@@ -205,11 +208,11 @@ def build_app(config, device, normal_backend, local_files_only, preview, fc_only
             return [str(clean), *files[1:], str(folder/'probe_sphere.png'), note,
                     comparison_html(image,clean),50]
 
-        mode.change(show_fields, mode, [angles, backdrop, hdr, sh, prior, normal, shadow, strength, sync, native, neutralize_box, no_double_shadow_box], queue=False, api_name=False)
+        mode.change(show_fields, mode, [angles, backdrop, hdr, sh, prior, normal, shadow, strength, sync, native, neutralize_box, no_double_shadow_box, ratio_transfer_box], queue=False, api_name=False)
         for control in (mode,azimuth,elevation):
             control.change(ball_preview,[mode,azimuth,elevation],ball,queue=False,
                            trigger_mode="always_last",api_name=False)
-        run.click(submit, [portrait, mode, background, hdr, sh, azimuth, elevation, bg_output, strength, sync, native, neutralize_box, no_double_shadow_box],
+        run.click(submit, [portrait, mode, background, hdr, sh, azimuth, elevation, bg_output, strength, sync, native, neutralize_box, no_double_shadow_box, ratio_transfer_box],
                   [result, prior, normal, shadow, probe, ball, advice, compare, position], api_name="relight",
                   concurrency_limit=1)
     return app
